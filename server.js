@@ -1731,6 +1731,94 @@ async function handleDiscoverHome() {
   };
 }
 
+async function buildFeedRecommendations(userCookie) {
+  // 优先拉每日推荐歌曲，兜底用个性推荐歌单里的歌曲
+  const feedSongs = [];
+  const seen = new Set();
+
+  function addSong(song) {
+    if (!song || !song.id || seen.has(song.id)) return;
+    seen.add(song.id);
+    feedSongs.push({
+      id: song.id,
+      name: song.name || '',
+      artist: song.artist || song.singer || '',
+      album: song.album || '',
+      cover: song.cover || song.albumCover || '',
+      duration: song.duration || 0,
+    });
+  }
+
+  try {
+    const recResult = await recommend_songs({ cookie: userCookie, timestamp: Date.now() });
+    if (recResult && recResult.body) {
+      const body = recResult.body;
+      const raw = body.data && (body.data.dailySongs || body.data.recommend) || body.recommend || [];
+      if (Array.isArray(raw) && raw.length) {
+        raw.map(mapSongRecord).forEach(addSong);
+      }
+    }
+  } catch (e) {
+    console.warn('[FeedRecommend] recommend_songs failed:', e.message);
+  }
+
+  // 如果每日推荐不够 12 首，用个性推荐歌单补充
+  if (feedSongs.length < 12) {
+    try {
+      const persResult = await personalized({ limit: 8, cookie: userCookie, timestamp: Date.now() });
+      if (persResult && persResult.body) {
+        const plistBody = persResult.body;
+        const playlists = plistBody.result || plistBody.data || [];
+        for (const pl of (Array.isArray(playlists) ? playlists : []).slice(0, 3)) {
+          if (feedSongs.length >= 20) break;
+          try {
+            const detailResult = await playlist_track_all({ id: pl.id, cookie: userCookie, limit: 8, offset: (Date.now() % 3) * 5 });
+            const tracks = detailResult && detailResult.body
+              ? (detailResult.body.songs || detailResult.body.tracks || [])
+              : [];
+            (Array.isArray(tracks) ? tracks : []).map(mapSongRecord).forEach(addSong);
+          } catch (e2) {
+            // skip individual playlist
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('[FeedRecommend] personalized fallback failed:', e.message);
+    }
+  }
+
+  // 严重不足时用 DJ 热门兜底
+  if (feedSongs.length < 6) {
+    try {
+      const djResult = await dj_hot({ limit: 6, offset: 0, cookie: userCookie, timestamp: Date.now() });
+      if (djResult && djResult.body) {
+        const djBody = djResult.body;
+        const radios = djBody.djRadios || djBody.djradios || djBody.radios || djBody.data || [];
+        for (const r of (Array.isArray(radios) ? radios : []).slice(0, 3)) {
+          if (feedSongs.length >= 12) break;
+          try {
+            const progResult = await dj_program({ rid: r.id, cookie: userCookie, limit: 3, asc: false });
+            const programs = progResult && progResult.body
+              ? (progResult.body.programs || progResult.body.data || [])
+              : [];
+            (Array.isArray(programs) ? programs : []).forEach(p => {
+              const song = mapSongRecord(p && p.mainSong ? p.mainSong : p);
+              if (p && p.name && !song.name) song.name = p.name;
+              addSong(song);
+            });
+          } catch (e3) {
+            // skip individual dj radio
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('[FeedRecommend] dj fallback failed:', e.message);
+    }
+  }
+
+  return feedSongs.slice(0, 20);
+}
+
 const QQ_MUSICU_URL = 'https://u.y.qq.com/cgi-bin/musicu.fcg';
 const QQ_SMARTBOX_URL = 'https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg';
 const QQ_HEADERS = {
@@ -3377,6 +3465,18 @@ const server = http.createServer(async (req, res) => {
     } catch (err) {
       console.error('[DiscoverHome]', err);
       sendJSON(res, { error: err.message, loggedIn: false, dailySongs: [], playlists: [], podcasts: [] }, 500);
+    }
+    return;
+  }
+
+  if (pn === '/api/discover/feed') {
+    try {
+      const userCookie = readCookie();
+      const feedSongs = await buildFeedRecommendations(userCookie);
+      sendJSON(res, { ok: true, songs: feedSongs });
+    } catch (err) {
+      console.error('[DiscoverFeed]', err);
+      sendJSON(res, { ok: false, error: err.message, songs: [] }, 500);
     }
     return;
   }

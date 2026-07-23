@@ -6,8 +6,10 @@
 <title>Mineradio</title>
 <meta name="referrer" content="no-referrer">
 <link href="https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@700;900&family=Inter:wght@200;300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700;900&family=UnifrakturCook:wght@700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/recommend-feed.css">
 <script src="vendor/three.r128.min.js"></script>
 <script src="vendor/music-tempo.min.js"></script>
+<script src="vendor/gsap.min.js"></script>
 <script src="vendor/gsap.min.js"></script>
 <script>
 try {
@@ -1931,10 +1933,7 @@ html.control-glass-svg-ok #visual-guide-btn:hover{
 <section id="empty-home" aria-label="Mineradio home">
   <div class="empty-home-shell">
     <div class="home-hero">
-      <div class="home-hero-inner home-construction-inner">
-        <div class="home-title home-construction-title">🚧此处施工，敬请期待🚧</div>
-        <button class="home-chip home-console-chip" type="button" onclick="openHomePlayerConsole()">展开播放器控制台</button>
-      </div>
+      <div id="recommend-feed-root"></div>
     </div>
 
     <div class="home-grid">
@@ -16095,6 +16094,40 @@ function playHomeSong(index) {
   forcePlaybackControlsInteractive();
   playQueueAt(currentIdx).catch(function(e){ console.warn('[HomeSongPlay]', e); });
 }
+function playFeedSong(song) {
+  if (!song || !song.id) return;
+  homeForcedOpen = false;
+  homeSuppressed = false;
+  setHomeControlsLocked(false);
+  if (!hasAnyPlatformLogin() && !homeDiscoverState.loggedIn) {
+    showLoginModal({ source: 'feed-recommend' });
+    return;
+  }
+  // 用 feed 数据构建播放队列（替换当前队列）
+  var songs = Array.isArray(window.__feedData) ? window.__feedData : [song];
+  if (!songs.length) return;
+  playQueue = songs.map(function(s) {
+    return {
+      id: s.id,
+      name: s.name || '',
+      artist: s.artist || '',
+      album: s.album || '',
+      cover: s.cover || '',
+      duration: s.duration || 0,
+      source: 'netease',
+      feedSource: true,
+    };
+  });
+  var idx = 0;
+  for (var i = 0; i < playQueue.length; i++) {
+    if (playQueue[i].id === song.id) { idx = i; break; }
+  }
+  currentIdx = idx;
+  safeRenderQueuePanel('feed-recommend');
+  safeShelfRebuild('feed-recommend', true);
+  forcePlaybackControlsInteractive();
+  playQueueAt(currentIdx).catch(function(e){ console.warn('[FeedPlay]', e); });
+}
 function openHomePlaylist(index) {
   homeForcedOpen = false;
   homeSuppressed = false;
@@ -26875,5 +26908,6 @@ function animate() {
 }
 animate();
 </script>
+<script src="js/recommend-feed.js"></script>
 </body>
 </html>
